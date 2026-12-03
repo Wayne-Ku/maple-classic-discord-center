@@ -503,6 +503,86 @@ def test_83849_uses_verified_embedded_event_json_and_sends_main_image(caplog):
     assert embeds[-1]["footer"]["text"].endswith("公告 ID：83849")
 
 
+_PROMO_84407_URL = (
+    "https://tw.hicdn.beanfun.com/beanfun/promo/maplestoryclassic/20261203K/index.html"
+)
+_PROMO_84407_HTML = """<!doctype html><html lang="zh-Hant">
+<head><title>新楓之谷：經典版 2026冬季版本 薪火</title></head>
+<body><header><img src="./images/logo_game.png"></header>
+<main class="swiper page-swiper"><div class="swiper-wrapper">
+<section class="swiper-slide section sec1" id="sec1">
+<picture class="sec1_slogan">
+<source media="(max-width:767px)" srcset="./images/sec1_slogan_m.png">
+<img alt="" src="./images/sec1_slogan.png">
+</picture>
+<div class="scroll_hint"><img src="./images/scroll_hint.png"></div>
+</section>
+<section id="sec2"><img src="./images/sec2_banner1.png"></section>
+</div></main><footer>網站頁尾</footer></body></html>"""
+
+
+def _promo_84407(promo_url=_PROMO_84407_URL):
+    return Announcement("84407", "更新", "【薪火改版 12/17 強勢登場】", "2026/12/03", promo_url)
+
+
+def _empty_promo_detail_response():
+    return Response(
+        {"code": 1, "data": {"myDataSet": {"table": {"bullentinId": "84407", "content": None}}}}
+    )
+
+
+def test_84407_builds_one_discord_post_with_official_link_and_hero(caplog):
+    announcement = _promo_84407()
+    session = Session(
+        [_empty_promo_detail_response()], [Response(text=_PROMO_84407_HTML)]
+    )
+    with caplog.at_level(logging.INFO):
+        detail = fetch_announcement_detail(
+            announcement, timeout=1, user_agent="test", session=session
+        )
+
+    image_url = _PROMO_84407_URL.replace("index.html", "images/sec1_slogan.png")
+    assert detail.images == (image_url,)
+    assert "HTML selector=external:official-promo-hero" in caplog.text
+    payloads = build_announcement_payloads(announcement, blocks=detail.blocks)
+    assert len(payloads) == 1
+    first, image, footer = payloads[0]["embeds"]
+    assert first["url"] == _PROMO_84407_URL
+    assert first["description"].endswith(f"[查看官方活動頁]({_PROMO_84407_URL})")
+    assert image == {"image": {"url": image_url}}
+    assert footer["footer"]["text"].endswith("公告 ID：84407")
+
+
+@pytest.mark.parametrize(
+    ("page_url", "html", "response_url"),
+    [
+        (_PROMO_84407_URL.replace("tw.hicdn", "misc"), _PROMO_84407_HTML, None),
+        (_PROMO_84407_URL.replace("/maplestoryclassic/", "/other-game/"), _PROMO_84407_HTML, None),
+        (_PROMO_84407_URL, _PROMO_84407_HTML.replace("sec1_slogan", "other"), None),
+        (_PROMO_84407_URL, _PROMO_84407_HTML.replace("./images/sec1_slogan.png", "https://example.com/hero.png"), None),
+        (_PROMO_84407_URL, _PROMO_84407_HTML, "https://example.com/redirect"),
+    ],
+)
+def test_promo_preview_rejects_unverified_page_or_image(page_url, html, response_url):
+    response = Response(text=html)
+    response.url = response_url or page_url
+    session = Session([_empty_promo_detail_response()], [response])
+    with pytest.raises(ExternalAnnouncementWithoutBodyError):
+        fetch_announcement_detail(
+            _promo_84407(page_url), timeout=1, user_agent="test", session=session
+        )
+
+
+def test_promo_preview_requires_api_to_confirm_empty_inline_content():
+    session = Session(
+        [Response(ValueError("invalid JSON"))], [Response(text=_PROMO_84407_HTML)]
+    )
+    with pytest.raises(AnnouncementDetailError, match="suspected full-page website template"):
+        fetch_announcement_detail(
+            _promo_84407(), timeout=1, user_agent="test", session=session
+        )
+
+
 def test_gama_event_page_rejects_mismatched_event_sequence():
     session = Session(
         [

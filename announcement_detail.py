@@ -780,6 +780,43 @@ def _detail_api_confirms_empty_inline_content(payload: Any) -> bool:
     return content is None or (isinstance(content, str) and not content.strip())
 
 
+def _official_promo_preview(html: str, *, page_url: str) -> AnnouncementDetail | None:
+    """Render only the verified hero on official image-based Classic promo pages."""
+    page = urlsplit(page_url)
+    if (
+        page.scheme != "https"
+        or page.netloc.casefold() != "tw.hicdn.beanfun.com"
+        or not re.fullmatch(
+            r"/beanfun/promo/maplestoryclassic/[0-9]{8}[A-Za-z]*/index\.html",
+            page.path,
+        )
+        or page.query
+        or page.fragment
+    ):
+        return None
+    hero = BeautifulSoup(html, "html.parser").select_one(
+        "main.page-swiper section#sec1 picture.sec1_slogan > img[src]"
+    )
+    if not hero:
+        return None
+    # The confirmed template stores its artwork under this promo's images directory.
+    src = str(hero["src"]).strip()
+    if not re.fullmatch(
+        r"(?:\./)?images/[\w-]+\.(?:png|jpe?g|webp)",
+        src,
+        re.ASCII | re.IGNORECASE,
+    ):
+        return None
+    image_url = urljoin(page_url, src)
+    if not _is_content_image(hero, image_url):
+        return None
+    return AnnouncementDetail(
+        plain_text=f"[查看官方活動頁]({page_url})",
+        links=(page_url,),
+        images=(image_url,),
+    )
+
+
 def _gama_event_sequence(url: str) -> str | None:
     parsed = urlsplit(url)
     if (
@@ -1176,6 +1213,14 @@ def fetch_announcement_detail(announcement: Announcement, *, timeout: float, use
                 base_url=external_url,
                 announcement_title=announcement.title,
             )
+        if (
+            not detail
+            and external_inline_content_absent
+            and getattr(response, "url", announcement.url) == announcement.url
+        ):
+            detail = _official_promo_preview(response.text, page_url=announcement.url)
+            if detail:
+                selector = "external:official-promo-hero"
         LOGGER.info("HTML selector=%s", selector)
         LOGGER.info("HTML extracted length=%d", len(detail.plain_text if detail else ""))
     except requests.RequestException as exc:
