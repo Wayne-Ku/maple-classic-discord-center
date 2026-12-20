@@ -599,10 +599,12 @@ def _json_detail(
 
 def _legacy_news_parameters(url: str) -> tuple[str, str] | None:
     parsed = urlsplit(url)
-    if (
-        (parsed.hostname or "").casefold() != "tw.beanfun.com"
-        or parsed.path.casefold() != "/news/content.aspx"
-    ):
+    if parsed.path.casefold() != "/news/content.aspx":
+        return None
+    # Gamania's current news site uses the same legacy API parameters.
+    if (parsed.hostname or "").casefold() != "tw.beanfun.com" and (
+        parsed.scheme, parsed.netloc.casefold()
+    ) != ("https", "tw.games.gamania.com"):
         return None
     query = parse_qs(parsed.query)
     news_id = (query.get("news_id") or [""])[0].strip()
