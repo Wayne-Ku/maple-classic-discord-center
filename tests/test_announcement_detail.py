@@ -1106,6 +1106,87 @@ def test_82242_uses_official_legacy_detail_api_and_preserves_content_link():
     assert not session.get_calls
 
 
+_GAMANIA_84542_URL = (
+    "https://tw.games.gamania.com/news/content.aspx?"
+    "p=1&news_id=7078&c=1&t=2950&tc=Announcement"
+)
+_GAMANIA_NEWS_SHELL = (
+    "<!doctype html><html><head><title>遊戲橘子 news</title></head>"
+    '<body><script src="scripts/news_content.js"></script></body></html>'
+)
+
+
+def _gamania_84542(url=_GAMANIA_84542_URL):
+    return Announcement("84542", "綜合", "遊戲橘子官網登入功能異常說明", "2026/12/20", url)
+
+
+def _gamania_empty_detail():
+    return Response({"code": 1, "data": {"myDataSet": {"table": {"content": None}}}})
+
+
+def test_84542_fetches_gamania_news_body_and_builds_one_discord_post():
+    announcement = _gamania_84542()
+    session = Session(
+        [
+            _gamania_empty_detail(),
+            Response(
+                {
+                    "ResultCode": 1,
+                    "ResultData": {
+                        "NewsID": 7078,
+                        "Contents": (
+                            "<p>遊戲橘子官網登入服務已於 2026/12/20（日） 23:26恢復。</p>"
+                            "<p>遊戲橘子客服中心 敬上</p>"
+                        ),
+                    },
+                }
+            ),
+        ],
+        [Response(text=_GAMANIA_NEWS_SHELL)],
+    )
+
+    detail = fetch_announcement_detail(announcement, timeout=1, user_agent="test", session=session)
+    assert len(session.post_calls) == 2
+    args, kwargs = session.post_calls[-1]
+    assert args == (LEGACY_NEWS_API_URL,)
+    assert kwargs["data"] == {"NewsID": "7078", "ServiceDataID": "0"}
+    assert not session.get_calls
+    payloads = build_announcement_payloads(announcement, blocks=detail.blocks)
+    assert len(payloads) == 1
+    embed, = payloads[0]["embeds"]
+    assert embed["url"] == _GAMANIA_84542_URL
+    assert "23:26恢復" in embed["description"]
+    assert embed["description"].endswith("遊戲橘子客服中心 敬上")
+    assert "DOCTYPE" not in embed["description"]
+    assert embed["footer"]["text"].endswith("公告 ID：84542")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        _GAMANIA_84542_URL.replace("tw.games.gamania.com", "tw.games.gamania.com.example.org"),
+        _GAMANIA_84542_URL.replace("/news/content.aspx", "/other/content.aspx"),
+        _GAMANIA_84542_URL.replace("news_id=7078", "news_id=bad"),
+        _GAMANIA_84542_URL.replace("https://", "http://"),
+    ],
+)
+def test_gamania_legacy_api_does_not_accept_unverified_urls(url):
+    session = Session([_gamania_empty_detail()], [Response(text=_GAMANIA_NEWS_SHELL)])
+    with pytest.raises(AnnouncementDetailError, match="rejected suspected full-page"):
+        fetch_announcement_detail(_gamania_84542(url), timeout=1, user_agent="test", session=session)
+    assert len(session.post_calls) == 1
+
+
+def test_gamania_missing_legacy_body_still_rejects_page_shell():
+    session = Session(
+        [_gamania_empty_detail(), Response({"ResultCode": 1, "ResultData": {"Contents": None}})],
+        [Response(text=_GAMANIA_NEWS_SHELL)],
+    )
+    with pytest.raises(AnnouncementDetailError, match="rejected suspected full-page"):
+        fetch_announcement_detail(_gamania_84542(), timeout=1, user_agent="test", session=session)
+    assert len(session.post_calls) == 2
+
+
 def test_chrome_only_api_content_falls_back_to_html(caplog):
     session = Session(
         [Response({"code": 1, "data": {"myDataSet": {"table": {"content": "<title>新楓之谷：經典版官方網站</title>"}}}})],
